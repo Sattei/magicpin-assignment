@@ -232,7 +232,7 @@ def test_static_adapter():
 
 
 def test_customer_messages_use_context_and_preserve_sender():
-    expected = {2: ('next recall', '₹299'), 6: ('skin-prep', 'saturday'), 14: ('57 days', '3 free trial classes'), 16: ("kids' yoga trial", '3 may'), 18: ('refill reminder', '28 apr')}
+    expected = {2: ('next recall', '₹299'), 6: ('skin-prep', 'saturday'), 14: ('57 days', '3 free trial classes'), 16: ("kids' yoga trial", '3 may'), 18: ('रिफिल', '28 apr')}
     for i, phrases in expected.items():
         action = prepare_fallback(candidate(TRIGGERS[i]), DT).action
         assert action.send_as == 'merchant_on_behalf' and action.customer_id == TRIGGERS[i]['customer_id']
@@ -292,3 +292,34 @@ def test_diagnostic_retry_bound_and_permanent_errors(monkeypatch, status, expect
     with pytest.raises(RuntimeError, match=f'HTTP {status}'):
         safe.complete('test')
     assert p.complete.call_count == expected
+
+
+def test_customer_slot_labels_do_not_conflict_with_timestamp():
+    recall = prepare_fallback(candidate(TRIGGERS[2]), DT)
+    assert '5 Nov, 6:00 PM' in recall.action.body and '6 Nov, 5:00 PM' in recall.action.body
+    assert 'Wed 5 Nov' not in recall.action.body and 'Thu 5 Nov' not in recall.action.body
+    assert 'No slot has been reserved' in recall.assistance['body']
+    trial = prepare_fallback(candidate(TRIGGERS[16]), DT)
+    assert '3 May, 8:00 AM' in trial.action.body and 'Sun 3 May' not in trial.action.body and 'Sat 3 May' not in trial.action.body
+    assert 'nandri' in trial.action.body and 'YES' in trial.action.body
+
+def test_customer_personalization_and_privacy():
+    wedding = prepare_fallback(candidate(TRIGGERS[6]), DT)
+    assert '30-day skin-prep' in wedding.action.body and '8 Nov 2026' in wedding.action.body
+    winback = prepare_fallback(candidate(TRIGGERS[14]), DT)
+    assert '22 visits' in winback.action.body and 'eligibility' in winback.action.body
+    assert 'weight loss' not in winback.action.body.lower()
+    refill = prepare_fallback(candidate(TRIGGERS[18]), DT)
+    assert 'रिफिल' in refill.action.body and 'YES' in refill.action.body
+    assert all(x not in refill.action.body.lower() for x in ('sharma','metformin','atorvastatin','telmisartan'))
+
+def test_repeated_name_with_honorific_removed():
+    from app.services.message_composer import strip_opening
+    assert strip_opening('Hi Suresh, Suresh bhai, match day.', 'Suresh') == 'match day.'
+
+
+def test_match_wrong_weekday_benchmark_rejected():
+    from app.services.context_filter import filter_context
+    facts = filter_context(candidate(TRIGGERS[9]))
+    wrong = {'body': 'Saturday covers fall 12% so push delivery today.', 'cta': 'none', 'rationale': 'Match strategy'}
+    assert validate_message(wrong, CATS['restaurants'], facts) is None

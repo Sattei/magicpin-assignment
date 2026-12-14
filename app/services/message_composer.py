@@ -49,7 +49,7 @@ def strip_opening(body, name, sender=None):
     if name:
         short = re.sub(r"^dr\.?\s+", "", name, flags=re.I)
         pattern = (rf"^(?:(?:hi|hello|hey|namaste)\s+)?(?:dr\.?\s+)?"
-                   rf"{re.escape(short)}\s*[,!:—–-]\s*")
+                   rf"{re.escape(short)}(?:\s+(?:bhai|ji))?\s*[,!:—–-]\s*")
         for _ in range(2):
             body = re.sub(pattern, "", body, flags=re.I).strip()
     body = re.sub(r"^(?:doc|doctor|hi|hello|hey|namaste)\s*[,!:]\s*", "", body, flags=re.I).strip()
@@ -86,8 +86,17 @@ def render_draft(draft, fallback, facts, candidate):
                 or re.search(r"\b(?:reply|respond)\s+(?:yes|no|stop|confirm)\b", body, re.I)):
             logger.info("Draft rejected: conflicting CTA trigger=%s", trigger["id"])
             return None
-        ask = (f"{fallback.offer[:1].upper() + fallback.offer[1:]} chahiye? Reply YES."
-               if hindi else f"Would you like {fallback.offer}? Reply YES.")
+        kind = trigger_kind(trigger)
+        language = recipient_language(facts)
+        if customer and kind == "chronic_refill_due" and hindi:
+            ask = "रिफिल की उपलब्धता जाँचने के लिए YES लिखें।"
+        elif customer and kind == "recall_due" and hindi and "slot" in fallback.offer:
+            ask = "Inmein se koi time check karna hai? Reply YES."
+        elif customer and kind == "trial_followup" and "slot" in fallback.offer and "ta" in language.replace("-", " ").split():
+            ask = "Indha slot check panna YES reply pannunga."
+        else:
+            ask = (f"{fallback.offer[:1].upper() + fallback.offer[1:]} chahiye? Reply YES."
+                   if hindi else f"Would you like {fallback.offer}? Reply YES.")
         body = f"{body} {ask}"
         assistance = {"offer": fallback.offer, "body": fallback.assistance}
         draft = {**draft, "cta": "binary_yes_no"}

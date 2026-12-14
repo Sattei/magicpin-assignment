@@ -42,3 +42,9 @@ FINAL QUALITY CHECK:
 - Convert taxonomy such as delivery_late, pizza_quality, kids_yoga_post to normal human language. Never emit snake_case identifiers.
 - Do not repeat the assistance offer in the body; the application supplies it. Avoid filler such as "snapshot", "listed option", and "flagged performance" where a natural alternative works.
 - Prefer a specific action and one relevant comparison over an exhaustive list of metrics.
+
+CUSTOMER QUALITY:
+- When a slot label conflicts with its ISO date, omit the weekday and use the date/time only; do not infer availability or claim booking. Match preferred time windows when possible.
+- For a bridal follow-up, use the exact supplied preparation duration, and distinguish a future wedding from an immediate appointment. For a customer winback, encourage returning to a familiar routine without guilt or sensitive personal goals; only mention a trial offer as subject to eligibility.
+- Keep dates, identity, existing offers and recipient-language consistent; use a natural customer-facing voice, not an owner-facing performance report. Do not mention private medical details or names on a delegated channel.
+- Do not repeat the recipient's name or use an additional greeting or honorific. Saturday-specific category evidence must not be asserted to apply to a different weekday.

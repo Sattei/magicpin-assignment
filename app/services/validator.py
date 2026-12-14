@@ -1,5 +1,6 @@
 import re
 import logging
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -139,6 +140,17 @@ def validate_message(data, category, facts=None):
         if any(date not in dates for date in ISO_DATE.findall(body)):
             logger.info("Draft rejected: unsupported ISO date")
             return None
+        trigger = facts.get("trigger", {})
+        match_time = (trigger.get("payload") or {}).get("match_time_iso")
+        if trigger.get("kind") == "ipl_match_today" and isinstance(match_time, str):
+            try:
+                match_day = datetime.fromisoformat(match_time.replace("Z", "+00:00")).strftime("%A").lower()
+            except ValueError:
+                match_day = None
+            if match_day and match_day != "saturday" and re.search(r"\bsaturday\b[^.!?;]{0,90}\d+(?:\.\d+)?\s*%", body):
+                # A Saturday-only benchmark is not a prediction for a different match day.
+                logger.info("Draft rejected: wrong weekday benchmark for match")
+                return None
         if not directional_claim_ok(body, facts):
             logger.info("Draft rejected: performance direction contradicts trigger")
             return None

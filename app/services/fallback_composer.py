@@ -145,16 +145,24 @@ def customer_reminder(kind, payload, customer, now, merchant=None):
                 continue
         except (ValueError, TypeError, KeyError, AttributeError):
             continue
-        # Render actual supplied timestamp rather than trusting a stale weekday label.
+        # If the label and timestamp disagree, retain the actual date/time and omit
+        # the ambiguous weekday. Keep the timestamp weekday for preference ranking.
         stamp = datetime.fromisoformat(slot["iso"].replace("Z", "+00:00"))
-        valid.append(stamp.strftime("%a %d %b, %I:%M %p").replace(" 0", " "))
+        display = stamp.strftime("%d %b, %I:%M %p").lstrip("0").replace(" 0", " ")
+        valid.append((stamp, display))
     preferred = keywords(words(preferences.get("preferred_slots")))
     aliases = {"monday": "mon", "tuesday": "tue", "wednesday": "wed", "thursday": "thu",
                "friday": "fri", "saturday": "sat", "sunday": "sun", "evening": "pm", "morning": "am",
                "weekday": "mon tue wed thu fri", "weekend": "sat sun"}
     preferred = set(" ".join(aliases.get(word, word) for word in sorted(preferred)).split())
-    valid.sort(key=lambda label: -len(preferred & keywords(re.sub(r"(\d)(am|pm)", r"\1 \2", label))))
-    slot = valid[0] if valid else ""
+    valid.sort(key=lambda row: -len(preferred & {row[0].strftime("%a").lower(), row[0].strftime("%p").lower()}))
+    slot = valid[0][1] if valid else ""
+    language = str(customer.get("identity", {}).get("language_pref") or "en").lower()
+    hindi = "hi" in language.replace("-", " ").split()
+    tamil = "ta" in language.replace("-", " ").split()
+    # Recall flows can show both genuine times; no reservation is implied.
+    if kind == "recall_due" and len(valid) > 1:
+        slot = " or ".join(row[1] for row in valid[:2])
     date = day(next((payload[key] for key in ("due_date", "appointment_at", "appointment_date", "starts_at", "date",
                "stock_runs_out_iso", "wedding_date", "trial_date", "renewal_date") if payload.get(key)), ""))
     matters = {
@@ -175,19 +183,24 @@ def customer_reminder(kind, payload, customer, now, merchant=None):
     if delegated:
         # Do not disclose names, service details or medication on another person's number.
         if kind == "trial_followup" and preferences.get("channel") == "whatsapp_via_parent":
-            body = "Thanks for joining our kids' yoga trial. We'd love to welcome your family to the next session."
+            body = ("Kids' yoga trial-ku vandhadhukku nandri! Let's keep the little one's yoga routine going."
+                    if tamil else "Thanks for joining our kids' yoga trial! Let's keep the little one's yoga routine going.")
         elif kind == "chronic_refill_due":
-            body = "A friendly refill reminder from your pharmacy. Please check whether a refill is needed."
+            body = ("दवा का रिफिल समय पर हो जाए, इसलिए एक छोटा सा रिमाइंडर।"
+                    if hindi else "A quick refill reminder so you can arrange the next refill in time.")
         else:
             body = "A friendly reminder from our team."
     elif kind.startswith("customer_lapsed"):
         body = "We'd love to welcome you back when you're ready."
         gap = number(payload.get("days_since_last_visit"))
         if gap:
-            body = f"It's been {gap} days since your last visit. No pressure — we'd love to help you get moving again at your own pace."
+            body = f"It's been {gap} days since we saw you. Let's get back into your routine, one session at a time."
+        visits = number(customer.get("relationship", {}).get("visits_total"))
+        if visits:
+            body += f" You've already put in {visits} visits with us — let's build on that."
         trial = next((words(o.get("title")) for o in (merchant or {}).get("offers", []) if "trial" in str(o.get("title", "")).casefold()), "")
         if trial:
-            body += f" We can check whether our {trial} offer suits you."
+            body += f" We can check your eligibility for {trial}."
         preference = words(preferences.get("preferred_slots"))
         if preference:
             body += f" We can check availability for your preferred {preference}."
@@ -196,17 +209,19 @@ def customer_reminder(kind, payload, customer, now, merchant=None):
         service = service.replace("6 month", "6-month")
         body = f"Let's plan your next {service}." if service else "Let's plan your next follow-up."
         if "hi" in (customer.get("identity", {}).get("language_pref") or "").lower().split("-"):
-            body = f"Aapki agli {service} plan kar lete hain." if service else "Aapka next follow-up plan kar lete hain."
+            body = f"Aapki {service} ka time plan kar lete hain." if service else "Aapka next follow-up plan kar lete hain."
 
     elif kind == "wedding_package_followup":
         body = "Hope your wedding prep is going well! Lovely having you for your bridal trial."
         next_step = words(payload.get("next_step_window_open"))
         if next_step:
             if "skin prep" in next_step:
-                body += " We can discuss a skin-prep plan around your wedding schedule."
+                duration = re.search(r"\b(\d+)day\b", next_step)
+                body += (f" We can plan your {duration.group(1)}-day skin-prep programme around your wedding." if duration
+                         else " We can discuss a skin-prep plan around your wedding schedule.")
         preference = words(preferences.get("preferred_slots"))
         if preference:
-            body += f" We can check your preferred {preference} availability."
+            body += f" We can check availability on {preference.title()}s." if preference.lower() == "saturday" else f" We can check availability for your preferred {preference}."
     elif kind == "trial_followup":
         body = "Thanks for trying a session with us. We'd love to help you find your next slot."
     else:
@@ -216,25 +231,33 @@ def customer_reminder(kind, payload, customer, now, merchant=None):
     elif kind == "wedding_package_followup" and date and not delegated:
         body += f" Your wedding is on {date}."
     elif kind == "recall_due" and date and not delegated:
-        body += f" Your next recall is listed for {date}."
+        body += f" Aapka next recall {date} ko hai." if hindi else f" Your next recall is on {date}."
     elif date and not delegated:
         body += f" The reminder date is {date}."
     if kind == "recall_due" and not delegated:
         offer = next((words(o.get("title")) for o in (merchant or {}).get("offers", []) if o.get("status") == "active"), "")
         if offer:
-            body += f" At our clinic: {offer}."
+            body += f" Hamari clinic mein {offer}." if hindi else f" At our clinic: {offer}."
     if slot:
-        body += f" We have a listed option for {slot}."
+        if hindi:
+            body += f" Available times: {slot.replace(' or ', ' ya ')}."
+        elif tamil:
+            body += f" Next session option: {slot}. Indha time suit aaguma-nu check pannalaam."
+        else:
+            body += f" We can check {slot} for you."
     elif delegated and date:
-        body += f" Your reminder is for {date}."
+        if kind == "chronic_refill_due":
+            body += f" {date} तक रिफिल की ज़रूरत हो तो हमें बताइए।" if hindi else f" Your refill reminder is for {date}."
+        else:
+            body += f" Your reminder is for {date}."
 
     if not (date or slot) and not (kind.startswith("customer_lapsed") and number(payload.get("days_since_last_visit"))):
         if kind not in {"appointment_tomorrow", "treatment_followup"}:
             return None
     if slot:
         return FallbackDraft(body, "Uses a listed slot and the recipient’s preferences",
-                             "help checking this slot", f"The listed option is {slot}. "
-                             "It has not been reserved. Please confirm with the business before travelling.")
+                             "help checking these slots" if " or " in slot else "help checking this slot", f"Available option(s): {slot}. "
+                             "No slot has been reserved. Tell us which time works, and the business can confirm availability.")
     if date:
         offer = ("help checking refill availability" if kind == "chronic_refill_due" else
                  "help planning your bridal skin-prep visit" if kind == "wedding_package_followup" else

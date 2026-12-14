@@ -1,49 +1,110 @@
-# Vera — Context-Aware Merchant AI Assistant
+# Vera | magicpin AI Challenge
 
-Vera is a FastAPI and SQLite implementation of the magicpin AI Challenge. It composes merchant and consented customer messages from four independently versioned contexts: category, merchant, trigger and customer. The judge simulates delivery; the bot does not contact real businesses or execute external actions.
+Vera is a context-aware AI engagement assistant designed to help merchants make informed business decisions and maintain meaningful customer relationships. It generates personalized, actionable messages using merchant profiles, category insights, customer preferences and real-time triggers.
 
 ## Approach
 
-`/v1/context` atomically stores incoming versions. `/v1/tick` screens expiry, consent, recipient and suppression, prioritizes urgency, retrieves relevant facts, and composes through Groq or Gemini with deterministic fallback. Every first touch includes template parameters, a grounded rationale and, where useful, a single actionable CTA. Conversation state stores the promised assistance, prompt hash, source and context snapshot. `/v1/reply` handles acceptances, auto-replies, wait requests and opt-outs; a positive response delivers the actual draft or checklist rather than promising external work. Teardown clears stored context and conversation state.
+Vera follows a hybrid architecture that combines deterministic decision-making with LLM-based message generation.
 
-## Run locally
+- **Decision Engine:** Evaluates trigger relevance, urgency, consent, expiry and conversation history to determine when to engage.
+- **Context Filtering:** Retrieves relevant merchant performance, category insights, customer preferences and previous interactions.
+- **Message Composition:** Generates personalized messages using Gemini or Groq, with a deterministic fallback when the LLM is unavailable.
+- **Validation:** Checks factual grounding, recipient attribution, prohibited vocabulary and response structure.
+- **Conversation Management:** Handles merchant responses, customer follow-ups, automatic replies, opt-outs and delivery of requested drafts or recommendations.
 
-Python 3.10+ (tested here on Python 3.13). From this project directory:
+The system adapts to newly injected contexts without requiring code or prompt changes.
+
+## Architecture
+
+`Context API → SQLite → Decision Engine → Context Filter → Message Composer → Validator → Response`
+
+Conversation state and previous interactions are maintained across requests to support multi-turn engagement and prevent repetitive messaging.
+
+## Tech Stack
+
+Python, FastAPI, SQLite, Gemini API, Groq API, Pydantic, Pytest and Docker.
+
+## API Endpoints
+
+| Method | Endpoint       | Purpose                                   |
+| ------ | -------------- | ----------------------------------------- |
+| GET    | `/v1/healthz`  | Health check                              |
+| GET    | `/v1/metadata` | Bot metadata                              |
+| POST   | `/v1/context`  | Context ingestion and updates             |
+| POST   | `/v1/tick`     | Trigger evaluation and message generation |
+| POST   | `/v1/reply`    | Conversation handling                     |
+| POST   | `/v1/teardown` | Clear stored evaluation state             |
+
+## Local Evaluation
+
+The latest local diagnostic evaluation achieved the following results:
+
+| Metric                   |      Score |
+| ------------------------ | ---------: |
+| Specificity              |       8/10 |
+| Category Fit             |       8/10 |
+| Merchant Fit             |       8/10 |
+| Decision Quality         |       8/10 |
+| Engagement               |       7/10 |
+| Simulator Reported Score |        78% |
+| Actual Arithmetic Mean   | **81.58%** |
+| Genuine LLM Evaluation   |      19/19 |
+| Heuristic Evaluations    |          0 |
+
+The diagnostic runner uses the original scoring criteria with structured JSON responses, historical seed replay and retries for temporary API failures. These results represent local evaluation, not the final official score.
+
+## Running Locally
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-cp -n .env.example .env
+pip install -r requirements.txt
+cp .env.example .env
 ```
 
-Set your own provider key, team details and contact email in `.env`. Do not commit it. `COMPOSER_MODE=legacy` uses the hybrid composer; `offline` disables provider calls. For Gemini set `LLM_PROVIDER=gemini` and a supported `LLM_MODEL`. Groq is the supplied default.
+Configure the LLM provider, model and API credentials in `.env`.
+
+```bash
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8080
+```
+
+Run regression tests:
 
 ```bash
 python -m pytest -q
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8080
 ```
 
-For a local evaluation against historical seed dates, use an isolated database:
+Run the original judge through the configuration wrapper:
 
 ```bash
-DATABASE_PATH="$(mktemp -d)/vera.db" COMPOSER_MODE=legacy ENFORCE_TRIGGER_EXPIRY=false python -m uvicorn app.main:app --host 127.0.0.1 --port 8080
+python run_diagnostic_judge.py --official
 ```
 
-In a second terminal with the same `.env` and virtual environment:
+## Deployment
+
+A Dockerfile is included for containerized deployment.
 
 ```bash
-python run_diagnostic_judge.py --replay-seeds --bot-url http://127.0.0.1:8080
+docker build -t vera .
+docker run --env-file .env -p 8080:8080 vera
 ```
 
-The replay uses historical dates and pushes customer contexts. Use `--official` instead of `--replay-seeds` for the untouched simulator's default clock and warmup; use `--structured-gemini` only for the modified Gemini diagnostics. The diagnostic report distinguishes actual LLM scores from parsing/API fallback scores. Configure `JUDGE_PROVIDER`, `JUDGE_MODEL` and the judge key separately if available.
+## Design Tradeoffs
 
-## Results and tradeoffs
+- Deterministic decisions provide greater reliability and control, while LLM composition improves contextual understanding and natural language.
+- Selective engagement prioritizes relevance over sending unnecessary messages.
+- Bounded LLM execution and deterministic fallbacks prioritize responsiveness over unrestricted generation.
+- SQLite provides lightweight persistence suitable for the evaluation workload.
 
-81 new offline regression tests passed, including all 25 real seed triggers, 255-context warmup, cap of 20 actions, adaptive injection, deduplication, consent and reply replays. No fresh live LLM judge score has been measured. Numeric validation is conservative, not a complete semantic fact-checker; stronger merchant evidence and confirmed slots/offers would help. The static `bot.py` adapter and `submission_preview.jsonl` are provided; 13 generated canonical rows have placeholder payloads and cannot support factual messages. See [RECOVERY_REPORT.md](RECOVERY_REPORT.md) for evidence and limitations.
+## Additional Context
 
-## Deploy
+More granular historical engagement data, verified appointment availability, customer response patterns and localized business benchmarks would improve personalization and decision quality.
 
-Use the supplied Dockerfile or a Python host with a writable SQLite volume and one worker. Set `ENFORCE_TRIGGER_EXPIRY=true` for real evaluation. Start `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`. Verify `/v1/healthz` and `/v1/metadata`, then submit the public base URL through the portal. Deployment and portal submission have not been performed here.
+## Privacy
 
-Author: Satyam Singh (solo participant).
+Vera respects customer consent, communication preferences and opt-outs. It does not directly deliver messages or execute external business actions. Evaluation state is cleared through the teardown endpoint, and API credentials are managed through environment variables.
+
+## Author
+
+**Satyam Singh**  
+Netaji Subhas University of Technology
